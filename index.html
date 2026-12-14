@@ -3211,7 +3211,7 @@ function siRealOf(date) {
   return local;
 }
 /* ---------- 情绪分采样共享库：本机 8100 服务，手机盯盘 / 股民工作台 / 手机网页共用一份 ---------- */
-const SIS = { got: {}, busy: {}, pushAt: {}, seeded: 0 };
+const SIS = { got: {}, busy: {}, pushAt: {}, seeded: 0, staticState: 0 };
 function sisBase() {
   try { return location.protocol === 'http:' ? '' : 'http://127.0.0.1:8100'; } catch (e) { return 'http://127.0.0.1:8100'; }
 }
@@ -3221,8 +3221,33 @@ function sisMergePts(a, b) {
   (b || []).forEach(function (q) { if (q && q.length >= 2) m.set(q[0] | 0, q[1]); });
   return Array.from(m.entries()).sort(function (x, y) { return x[0] - y[0]; });
 }
+/* 静态历史库：随页面部署的 senti/all.json，公网/手机无本机服务也能回放任意已归档交易日 */
+function sisPullStatic() {
+  if (SIS.staticState) return;
+  SIS.staticState = 1;
+  try {
+    fetch('senti/all.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      SIS.staticState = 2;
+      if (!j) return;
+      let hit = 0;
+      Object.keys(j).forEach(function (d) {
+        const o = j[d];
+        if (!o || !o.p || !o.p.length) return;
+        const cur = SIS.got[d];
+        SIS.got[d] = { p: sisMergePts(cur ? cur.p : [], o.p), final: (o.final == null ? (cur ? cur.final : null) : o.final) };
+        hit++;
+      });
+      if (hit) {
+        S.sentiSigW = '';
+        if (curPage === 'watch') renderWatch();
+        if (curPage === 'sentiment') renderSentiment();
+      }
+    }).catch(function () { SIS.staticState = 2; });
+  } catch (e) { SIS.staticState = 2; }
+}
 /* 拉某一交易日的共享采样（同一天只拉一遍，拉到就重绘） */
 function sisPull(date) {
+  sisPullStatic();
   if (!date || SIS.busy[date] || SIS.got[date]) return;
   SIS.busy[date] = 1;
   try {
@@ -7316,6 +7341,7 @@ async function boot() {
   bootPct(100);
   renderAll();
   loadSentiSeries();                 /* 近 15 个交易日池数据，后台回溯，不阻塞首屏 */
+  sisPullStatic();                   /* 静态历史分时库（senti/all.json），供回放当天/历史 */
 
   const okAll = (S.stocks.length > 0) && (S.zt.length > 0 || Object.keys(S.daily).length > 0);
   if (okAll) { setNet('ok', '数据源正常'); S.netOk = true; }
