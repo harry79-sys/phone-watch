@@ -1071,7 +1071,7 @@ async function apiSlist(code) {
   let arr = [];
   try {
     const u = API.slist + '?spt=3&secid=' + secid(code) + '&fields=f12,f13,f14,f3&pi=0&pz=60&po=1&np=1&fltt=2&invt=2&fid=f3';
-    const r = await jsonp(u);
+    const r = await jsonp(u, 'cb', 4500);
     arr = ((r && r.data && r.data.diff) || [])
       .map(x => ({ code: x.f12, name: x.f14, chg: nv(x.f3) }))
       .filter(b => b.code && b.name && !NOISE_BOARD.test(b.name));
@@ -7291,9 +7291,8 @@ async function boot() {
   S.ready.lhb = true;
   renderAll();                       /* 首屏即刻可用，板块汇总随后补齐 */
   S.bootHint = '汇总活跃概念板块涨幅…';
-  await apiBoards();
+  apiBoards().then(renderAll).catch(function () { });
   bootPct(50);
-  renderAll();
 
   const cand = pickCandidates();
   S.cnt.candN = cand.length;
