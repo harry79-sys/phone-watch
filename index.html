@@ -3171,9 +3171,23 @@ function siAct(e) {
   const b = t.closest('#siPlay');
   if (!b) return false;
   const d = siDateNow();
-  /* 今天没有盘中采样（软件当时没运行）：不拿重建分冒充真实分时，直接说清楚 */
+  /* 今天没有盘中采样：先强制拉一次共享采样库（公网静态库盘中每 5 分钟更新一次），拉到就直接放 */
   if (d === ymd(new Date()) && !siHasIntraday(d)) {
-    toast('今天盘中没采样：软件当时没在运行，还原不出今天的真实分时。明天盘中开着软件，就能按分钟回放当天。');
+    if (!SIS.playRetry) {
+      SIS.playRetry = 1;
+      toast('正在拉取今天的盘中采样…');
+      sisPullStatic(true);
+      setTimeout(function () {
+        SIS.playRetry = 0;
+        S.sentiSigW = '';
+        if (curPage === 'watch') renderWatch();
+        if (curPage === 'sentiment') renderSentiment();
+        const btn = document.querySelector('#siPlay');
+        if (btn && siHasIntraday(d)) siAct({ target: btn });
+      }, 2400);
+      return true;
+    }
+    toast('今天还没采到分时：记录当天分时需要开着手机盯盘或电脑端，稍后再点一次。');
     return true;
   }
   if (!siPoolsOf(d)) { siEnsure(d); siPaintOnly(); return true; }
@@ -3222,8 +3236,8 @@ function sisMergePts(a, b) {
   return Array.from(m.entries()).sort(function (x, y) { return x[0] - y[0]; });
 }
 /* 静态历史库：随页面部署的 senti/all.json，公网/手机无本机服务也能回放任意已归档交易日 */
-function sisPullStatic() {
-  if (SIS.staticState) return;
+function sisPullStatic(force) {
+  if (SIS.staticState && !force) return;
   SIS.staticState = 1;
   try {
     fetch('senti/all.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
@@ -3248,7 +3262,7 @@ function sisPullStatic() {
 /* 拉某一交易日的共享采样（同一天只拉一遍，拉到就重绘） */
 function sisPull(date) {
   sisPullStatic();
-  if (!date || SIS.busy[date] || SIS.got[date]) return;
+  if (!date || SIS.busy[date] || (SIS.got[date] && SIS.got[date].p && SIS.got[date].p.length)) return;
   SIS.busy[date] = 1;
   try {
     fetch(sisBase() + '/senti?d=' + date).then(function (r) { return r.json(); }).then(function (j) {
