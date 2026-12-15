@@ -4686,7 +4686,8 @@ function trPaint() {
   const date = TR.mode === 'live' ? cur : ((trDayList().indexOf(TR.date) >= 0) ? TR.date : cur);
   const snap = trSnapOf(date);
   const live = (date === cur) && (S.tradeDate === S.today);
-  p.innerHTML = trBodyOf(snap, live, live ? null : TR.i, date);
+  const liveView = live && TR.mode !== 'back';
+  p.innerHTML = trBodyOf(snap, liveView, liveView ? null : TR.i, date);
   const tt = document.getElementById('trtt');
   if (tt) {
     const full = TR.i >= TRN - 1;
@@ -4699,6 +4700,17 @@ function trPaint() {
   }
 }
 
+/* 当前能回放到的最后一帧：当天盘中只放到此刻，历史日放到 15:00 */
+function trMaxFrame() {
+  if (!(S.tradeDate === S.today)) return TRN - 1;
+  const d = new Date();
+  const m = d.getHours() * 60 + d.getMinutes();
+  if (m <= 555) return 0;
+  if (m <= 690) return Math.min(135, m - 555);
+  if (m < 780) return 135;
+  if (m >= 900) return TRN - 1;
+  return Math.min(TRN - 1, 136 + (m - 780));
+}
 function trStop() {
   TR.playing = 0;
   if (TR.timer) { clearTimeout(TR.timer); TR.timer = 0; }
@@ -4706,15 +4718,16 @@ function trStop() {
 
 function trTick() {
   if (!TR.playing) return;
-  TR.i = Math.min(TRN - 1, TR.i + (TR.speed || 1));
+  const mx = trMaxFrame();
+  TR.i = Math.min(mx, TR.i + (TR.speed || 1));
   trPaint();
-  if (TR.i >= TRN - 1) { trStop(); return; }
+  if (TR.i >= mx) { trStop(); trPaint(); return; }
   TR.timer = setTimeout(trTick, 55);
 }
 
 function trPlay() {
   trStop();
-  if (TR.i >= TRN - 1) TR.i = 0;
+  if (TR.i >= trMaxFrame()) TR.i = 0;
   TR.playing = 1;
   trTick();
 }
@@ -4728,7 +4741,7 @@ function trAct(e) {
     TR.mode = m;
     if (m === 'back') {
       const ds = trDayList();
-      if (ds.indexOf(TR.date) < 0) TR.date = (S.tradeDate === S.today) ? (ds[ds.length - 2] || ds[ds.length - 1] || '') : (ds[ds.length - 1] || '');
+      if (ds.indexOf(TR.date) < 0) TR.date = ds[ds.length - 1] || '';
       trStop();
       TR.i = 0;
     } else {
@@ -4789,7 +4802,9 @@ function renderTR() {
   const snap = trSnapOf(date);
   /* live：今天本身就是交易日（盘中实时）；否则即使看的是最近交易日，也是全天收盘口径 */
   const live = (date === cur) && (S.tradeDate === S.today);
-  const dlabel = live ? '今日' : (date === cur ? '全天' : '回放');
+  /* 回放 tab 选到今天时也走时间轴，不把它当实时 */
+  const liveView = live && TR.mode !== 'back';
+  const dlabel = liveView ? '今日' : (date === cur ? '当天' : '回放');
   if (!live && !TR.fail[date] && (!snap || !snap.zbOk) && TR.busy !== date) trEnsure(date);
 
   const tab = '<div class="trtab">' +
@@ -4798,14 +4813,14 @@ function renderTR() {
     '</div>';
   const nav = '<div class="trdt">' +
     '<div class="trgo' + (idx <= 0 ? ' off' : '') + '" data-trgo="-1">‹</div>' +
-    '<div class="trdtv' + (live ? ' live' : '') + '">' + date + '<s>' + dlabel + '</s></div>' +
+    '<div class="trdtv' + (liveView ? ' live' : '') + '">' + date + '<s>' + dlabel + '</s></div>' +
     '<div class="trgo' + (idx < 0 || idx >= ds.length - 1 ? ' off' : '') + '" data-trgo="1">›</div>' +
     '</div>';
 
   return '<div class="trwrap"><div class="trbox">' +
-    '<div class="trhead"><b>题材雷达</b><s>' + (live ? '实时 · 3 秒刷新' : ((date === cur ? '全天' : '回放') + ' · ' + String(date).slice(5))) + '</s></div>' +
-    tab + nav + trTimeHtml(live) +
-    '<div class="trpanel" id="trpanel">' + trBodyOf(snap, live, live ? null : TR.i, date) + '</div>' +
+    '<div class="trhead"><b>题材雷达</b><s>' + (liveView ? '实时 · 3 秒刷新' : ((date === cur ? '当天' : '回放') + ' · ' + String(date).slice(5))) + '</s></div>' +
+    tab + nav + trTimeHtml(liveView) +
+    '<div class="trpanel" id="trpanel">' + trBodyOf(snap, liveView, liveView ? null : TR.i, date) + '</div>' +
     '</div></div>';
 }
 
