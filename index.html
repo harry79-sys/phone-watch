@@ -5080,6 +5080,38 @@ const SB_MAX_MV = 2e10;        /* 流通市值 < 200 亿 */
 const SB_MAX_SH = 1e9;         /* 流通股 < 10 亿股 */
 const SB_D1 = 7, SB_D2 = 7, SB_D3 = 8;
 
+/* 入选提示音：三连急促升调，先抓耳朵，再走语音播报 */
+let SB_AC = null;
+function sbBeep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!SB_AC) SB_AC = new AC();
+    if (SB_AC.state === 'suspended') { SB_AC.resume(); }
+    const t0 = SB_AC.currentTime + 0.03;
+    const seq = [[880, 0], [1175, 0.185], [1568, 0.37]];
+    seq.forEach(function (n) {
+      const o = SB_AC.createOscillator(), g = SB_AC.createGain();
+      o.type = 'square';
+      o.frequency.setValueAtTime(n[0], t0 + n[1]);
+      o.frequency.exponentialRampToValueAtTime(n[0] * 1.14, t0 + n[1] + 0.1);
+      g.gain.setValueAtTime(0.0001, t0 + n[1]);
+      g.gain.exponentialRampToValueAtTime(0.30, t0 + n[1] + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + n[1] + 0.15);
+      o.connect(g); g.connect(SB_AC.destination);
+      o.start(t0 + n[1]); o.stop(t0 + n[1] + 0.18);
+    });
+  } catch (e) { }
+}
+/* 浏览器要求先有用户手势才放得出声音：首次点击页面时预热一次音频上下文 */
+document.addEventListener('click', function sbWarm() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && !SB_AC) SB_AC = new AC();
+    if (SB_AC && SB_AC.state === 'suspended') SB_AC.resume();
+  } catch (e) { }
+  document.removeEventListener('click', sbWarm);
+});
 function sbSpeak(text) {
   if (!('speechSynthesis' in window)) return;
   try {
@@ -5158,17 +5190,22 @@ async function sbScan(force) {
   SB.checked = pass4.length;
   SB.busy = 0; SB.ts = Date.now();
   SB.msg = '全市场 ' + SB.total + ' → 涨超 5% ' + SB.chg5 + ' → 小市值小盘 ' + SB.pass4 + ' → 入选 ' + out.length;
-  /* 语音提示：名单变化才播 */
+  /* 有新股入选才响：先提示音，再语音播报 */
   if (out.length && SB.voice) {
     const sig = out.map(function (r) { return r.code; }).join(',');
     if (sig !== SB.lastSig) {
+      const prev = (SB.lastSig || '').split(',').filter(Boolean);
+      const fresh = out.filter(function (r) { return prev.indexOf(r.code) < 0; });
       SB.lastSig = sig;
-      const seg = out.slice(0, 3).map(function (r) {
-        return r.name + '，今日涨 ' + r.chg.toFixed(1) + '%，' + sbHitTxt(r) + '，共 ' + r.hits.length + ' 条超跌条件';
-      });
-      let txt = '首板战法入选 ' + out.length + ' 只。' + seg.join('。');
-      if (out.length > 3) txt += '。其余请看屏幕。';
-      sbSpeak(txt);
+      if (fresh.length) {
+        const seg = fresh.slice(0, 3).map(function (r) {
+          return r.name + '，今日涨 ' + r.chg.toFixed(1) + '%，' + sbHitTxt(r) + '，共 ' + r.hits.length + ' 条超跌条件';
+        });
+        let txt = '首板战法新入选 ' + fresh.length + ' 只。' + seg.join('。');
+        if (fresh.length > 3) txt += '。其余请看屏幕。';
+        sbBeep();
+        setTimeout(function () { if (SB.voice) sbSpeak(txt); }, 640);
+      }
     }
   }
   renderDaban();
