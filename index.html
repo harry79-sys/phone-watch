@@ -5120,6 +5120,47 @@ const SB_MAX_MV = 2e10;        /* 流通市值 < 200 亿 */
 const SB_MAX_SH = 1e9;         /* 流通股 < 10 亿股 */
 const SB_D1 = 7, SB_D2 = 7, SB_D3 = 8;
 
+/* 入选即锁定：当天进过池子的票，盘中回落/条件失效也不再删除（按交易日存） */
+function sbKeepKey() { return 'gwd_sbkeep_' + (S.tradeDate || S.anchor || ''); }
+function sbKeepLoad() {
+  try {
+    const o = JSON.parse(localStorage.getItem(sbKeepKey()) || '{}');
+    return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+  } catch (e) { return {}; }
+}
+function sbKeepSave(m) { try { localStorage.setItem(sbKeepKey(), JSON.stringify(m)); } catch (e) { }
+}
+/* 当日累计池：本轮命中 + 今日曾命中（含已回落） */
+function sbMergeKeep(qarr, out) {
+  const keep = sbKeepLoad();
+  out.forEach(function (r) {
+    keep[r.code] = { code: r.code, name: r.name, d1: r.d1, d2: r.d2, d3: r.d3, hits: r.hits, mv: r.mv, sh: r.sh, chg: r.chg, price: r.price };
+  });
+  const qmap = {}, inOut = {};
+  qarr.forEach(function (x) { qmap[x.code] = x; });
+  out.forEach(function (r) { inOut[r.code] = 1; });
+  const rows = out.slice();
+  let stayed = 0;
+  Object.keys(keep).forEach(function (c) {
+    if (inOut[c]) return;
+    const k = keep[c] || {}, q = qmap[c];
+    const row = {
+      code: c, name: k.name || c, d1: k.d1 || 0, d2: k.d2 || 0, d3: k.d3 || 0,
+      hits: k.hits || [], mv: k.mv || 0, sh: k.sh || 0, chg: k.chg || 0, price: k.price || 0, kept: 1
+    };
+    if (q) {
+      if (q.chg != null) row.chg = q.chg;
+      if (q.price > 0) row.price = q.price;
+      if (q.mv > 0) row.mv = q.mv;
+      if (q.sh > 0) row.sh = q.sh;
+    }
+    rows.push(row); stayed++;
+  });
+  rows.sort(function (a, b) { return b.chg - a.chg; });
+  sbKeepSave(keep);
+  return { rows: rows, stayed: stayed };
+}
+
 /* 入选提示音：三连急促升调，先抓耳朵，再走语音播报 */
 let SB_AC = null;
 function sbBeep() {
@@ -5200,7 +5241,15 @@ async function sbScan(force) {
     return true;
   });
   SB.pass4 = pass4.length;
-  if (!pass4.length) { SB.busy = 0; SB.ts = Date.now(); SB.msg = '条件④无票：今日涨幅超 5% 且小市值小盘股的标的为 0'; renderDaban(); return; }
+  if (!pass4.length) {
+    const mk0 = sbMergeKeep(all.arr || [], []);
+    SB.rows = mk0.rows;
+    SB.busy = 0; SB.ts = Date.now();
+    SB.msg = mk0.rows.length
+      ? '本轮条件④无新增 → 池内 ' + mk0.rows.length + ' 只（今日累计，不删除）'
+      : '条件④无票：今日涨幅超 5% 且小市值小盘股的标的为 0';
+    renderDaban(); return;
+  }
   SB.msg = '校验 ' + t1 + ' 前的日线…'; renderDaban();
   const out = [];
   await poolRun(pass4, async function (x) {
@@ -5226,10 +5275,13 @@ async function sbScan(force) {
     finally { SB.done++; }
   }, 6);
   out.sort(function (a, b) { return b.chg - a.chg; });
-  SB.rows = out;
+  /* ---- 入选即入库：今日入选过的票一律留在池子里 ---- */
+  const mk = sbMergeKeep(all.arr || [], out);
+  SB.rows = mk.rows;
   SB.checked = pass4.length;
   SB.busy = 0; SB.ts = Date.now();
-  SB.msg = '全市场 ' + SB.total + ' → 涨超 5% ' + SB.chg5 + ' → 小市值小盘 ' + SB.pass4 + ' → 入选 ' + out.length;
+  SB.msg = '全市场 ' + SB.total + ' → 涨超 5% ' + SB.chg5 + ' → 小市值小盘 ' + SB.pass4 +
+    ' → 今日累计入选 ' + mk.rows.length + (mk.stayed ? '（其中 ' + mk.stayed + ' 只已回落留守）' : '');
   /* 有新股入选才响：先提示音，再语音播报 */
   if (out.length && SB.voice) {
     const sig = out.map(function (r) { return r.code; }).join(',');
@@ -5268,16 +5320,18 @@ function sbRowHtml(r, i) {
   const tags = r.hits.map(function (h) {
     return '<span class="badge" style="background:rgba(229,50,59,.16);color:#ff8a90">' + ({ 1: '①', 2: '②', 3: '③' })[h] + '</span>';
   }).join(' ');
-  return '<tr' + (pkGet('sh', r.code) ? ' class="picked"' : '') + '>' +
+  const keepTag = r.kept ? '<span class="badge" style="background:rgba(214,178,96,.18);color:var(--gold)" title="今日曾入选，已回落留守">留</span>' : '';
+  const chgCls = r.chg >= 0 ? 'up' : 'dn';
+  return '<tr' + (r.kept ? ' style="opacity:.86"' : '') + (pkGet('sh', r.code) ? ' class="picked"' : '') + '>' +
     '<td class="num" style="color:var(--txt3)">' + (i + 1) + '</td>' +
     '<td><b class="name">' + r.name + '</b><span class="code">' + r.code + '</span></td>' +
-    '<td class="num up" style="font-weight:700">+' + r.chg.toFixed(2) + '%</td>' +
+    '<td class="num ' + chgCls + '" style="font-weight:700">' + (r.chg >= 0 ? '+' : '') + r.chg.toFixed(2) + '%</td>' +
     sbCell(r.d1, r.hits.indexOf(1) >= 0, (r.d1 >= 0 ? '+' : '') + r.d1.toFixed(1) + '%') +
     sbCell(r.d2, r.hits.indexOf(2) >= 0, (r.d2 >= 0 ? '+' : '') + r.d2.toFixed(1) + '%') +
     sbCell(r.d3, r.hits.indexOf(3) >= 0, (r.d3 >= 0 ? '+' : '') + r.d3.toFixed(1) + '%') +
     '<td class="num">' + (r.mv / 1e8).toFixed(1) + '亿</td>' +
     '<td class="num">' + (r.sh / 1e8).toFixed(2) + '亿</td>' +
-    '<td>' + tags + '</td>' +
+    '<td>' + keepTag + tags + '</td>' +
     '<td style="text-align:center;width:46px"><span class="pickb' + (pkGet('sh', r.code) ? ' on' : '') + '" data-pk="' + r.code + '" data-k="sh">✓</span></td>' +
     '</tr>';
 }
@@ -5329,7 +5383,8 @@ function dbSecShou(t1) {
   ];
   const body = SB.rows.length ? T(cols, SB.rows.map(sbRowHtml))
     : '<div class="empty">' + (SB.busy ? '正在扫描…已校验 ' + SB.done + '/' + SB.pass4 : (SB.err ? SB.err : (SB.ts ? '今日没有同时满足条件的超跌反弹票' : '点「重新扫描」开始'))) + '</div>';
-  return '<div class="dbsec">' + head + '<div class="dbsec-b">' + body + btBlock('shou') + '</div></div>';
+  const note = (SB.msg && !SB.busy) ? '<div style="font-size:10.5px;color:var(--txt3);line-height:1.5;padding:0 2px 5px">' + SB.msg + '</div>' : '';
+  return '<div class="dbsec">' + head + '<div class="dbsec-b">' + note + body + btBlock('shou') + '</div></div>';
 }
 
 function dbSecEr(t1, TD) {
