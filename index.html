@@ -975,6 +975,36 @@ const FLD_ALL = 'f2,f3,f4,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f20,f21,f100';
 
 const nv = v => (v === '-' || v === null || v === undefined || v === '') ? null : (isNaN(v) ? null : Number(v));
 
+/* ---- 指数日线兜底：腾讯 / 新浪（东财 push2his 与同花顺 last.js 都可能被拦） ---- */
+async function apiIdxTX(sym, lmt) {
+  for (let i = 0; i < TX_HOSTS.length; i++) {
+    const ctl = ('AbortController' in window) ? new AbortController() : null;
+    const timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+    try {
+      const res = await fetch(TX_HOSTS[i] + '?param=' + sym + ',day,,,' + (lmt || 80) + ',qfq',
+        ctl ? { signal: ctl.signal, cache: 'no-store' } : { cache: 'no-store' });
+      if (!res.ok) continue;
+      const txt = await res.text();
+      if (txt.charAt(0) !== '{') continue;              /* WAF 拦截页 */
+      const j = JSON.parse(txt);
+      const n = (j && j.data && j.data[sym]) || {};
+      const out = (n.qfqday || n.day || []).map(function (s) { return s[0]; }).filter(Boolean);
+      if (out.length) return out;
+    } catch (e) { } finally { clearTimeout(timer); }
+  }
+  return [];
+}
+async function apiIdxSina(sym, lmt) {
+  try {
+    const res = await fetch('https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=' +
+      sym + '&scale=240&ma=no&datalen=' + (lmt || 60), { cache: 'no-store' });
+    if (!res.ok) return [];
+    const txt = await res.text();
+    if (txt.charAt(0) !== '[') return [];
+    return JSON.parse(txt).map(function (x) { return String(x.day).slice(0, 10); });
+  } catch (e) { return []; }
+}
+
 /* ---- 交易日历：以上证指数日线为准 ---- */
 async function apiCal() {
   let kl = [];
@@ -984,10 +1014,20 @@ async function apiCal() {
     if (kl.length) S.calSource = '东财指数日线';
   } catch (e) { }
   if (!kl.length) {
-    /* 备用：同花顺上证指数日线（hs_1A0001 才是上证指数，hs_000001 是平安银行） */
-    const t = await apiTHS('1A0001', true);
-    kl = parseTHS(t).map(b => b.d);
-    if (kl.length) S.calSource = '同花顺指数日线';
+    /* 备用 1：同花顺上证指数日线（hs_1A0001 才是上证指数，hs_000001 是平安银行） */
+    try {
+      const t = await apiTHS('1A0001', true);
+      kl = parseTHS(t).map(b => b.d);
+      if (kl.length) S.calSource = '同花顺指数日线';
+    } catch (e) { }
+  }
+  if (!kl.length) {                                    /* 备用 2：腾讯指数日线 */
+    const d = await apiIdxTX('sh000001', 80);
+    if (d.length) { kl = d; S.calSource = '腾讯指数日线'; }
+  }
+  if (!kl.length) {                                    /* 备用 3：新浪指数日线 */
+    const d = await apiIdxSina('sh000001', 60);
+    if (d.length) { kl = d; S.calSource = '新浪指数日线'; }
   }
   if (!kl.length) throw new Error('交易日历获取失败');
   S.cal = kl.map(x => x.split(',')[0]);
