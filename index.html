@@ -5117,7 +5117,7 @@ function dbRowHtml(r, i) {
 const SB = { busy: 0, rows: [], ts: 0, total: 0, chg5: 0, pass4: 0, checked: 0, skip: 0, err: '', msg: '', voice: true, lastSig: '', done: 0, pick: {} };
 const SB_MIN_CHG = 5;          /* 今日涨幅 > 5% */
 const SB_MAX_MV = 2e10;        /* 流通市值 < 200 亿 */
-const SB_MAX_SH = 1e9;         /* 流通股 < 10 亿股 */
+const SB_MAX_SH = 2e9;         /* 流通股 < 20 亿股 */
 const SB_D1 = 7, SB_D2 = 7, SB_D3 = 8;
 
 /* 入选即锁定：当天进过池子的票，盘中回落/条件失效也不再删除（按交易日存） */
